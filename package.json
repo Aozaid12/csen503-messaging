@@ -1,0 +1,19 @@
+{
+  "name": "csen503-messaging",
+  "version": "1.0.0",
+  "description": "CSEN 503 real-time client-server messaging system",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/server.js",
+    "bench-server": "node --disable-warning=ExperimentalWarning server/server.js --bench"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "qrcode-terminal": "^0.12.0",
+    "ws": "^8.23.2"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "private": true
+}
