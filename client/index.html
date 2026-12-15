@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>CSEN 503 Chat</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- Login / register screen -->
+  <div id="loginScreen" class="screen">
+    <form id="loginForm" class="card">
+      <h1>CSEN 503 Chat</h1>
+      <input id="username" placeholder="Username" autocomplete="username" autocapitalize="off" required>
+      <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+      <label class="row">
+        Protocol
+        <select id="protocolSelect">
+          <option value="json">A: JSON</option>
+          <option value="text">B: ChatText</option>
+        </select>
+      </label>
+      <div class="row">
+        <button type="submit" id="loginBtn">Log in</button>
+        <button type="button" id="registerBtn" class="secondary">Register</button>
+      </div>
+      <p id="loginError" class="error"></p>
+      <p class="small">Connection: <span id="loginStatus">connecting...</span></p>
+    </form>
+  </div>
+
+  <!-- Main chat screen -->
+  <div id="appScreen" class="screen hidden">
+    <aside id="sidebar">
+      <header>
+        <div>
+          <strong id="meName"></strong>
+          <span id="statusDot" class="dot offline" title="connection"></span>
+          <div class="small" id="protoLabel"></div>
+        </div>
+        <button id="logoutBtn" class="secondary small-btn">Log out</button>
+      </header>
+      <button id="newGroupBtn" class="secondary">+ New group</button>
+      <ul id="chatList"></ul>
+    </aside>
+
+    <main id="chatView">
+      <header>
+        <button id="backBtn" class="secondary small-btn">&larr;</button>
+        <strong id="chatTitle">Pick a chat</strong>
+      </header>
+      <div id="messages"></div>
+      <form id="sendForm">
+        <textarea id="messageInput" rows="2" placeholder="Type a message"></textarea>
+        <button type="submit">Send</button>
+      </form>
+    </main>
+  </div>
+
+  <!-- New group dialog -->
+  <div id="groupDialog" class="overlay hidden">
+    <form id="groupForm" class="card">
+      <h2>New group</h2>
+      <input id="groupName" placeholder="Group name" required>
+      <div id="groupMembers"></div>
+      <div class="row">
+        <button type="submit">Create</button>
+        <button type="button" id="cancelGroupBtn" class="secondary">Cancel</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="toast" class="hidden"></div>
+
+  <script src="/protocols/jsonProtocol.js"></script>
+  <script src="/protocols/textProtocol.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

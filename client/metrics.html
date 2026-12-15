@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Server metrics</title>
+  <style>
+    body { font-family: system-ui, "Segoe UI", Arial, sans-serif; background: #f0f2f5; margin: 0; padding: 20px; }
+    h1 { margin: 0 0 4px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-top: 16px; }
+    .card { background: white; border-radius: 10px; padding: 14px; }
+    .label { color: #65676b; font-size: 13px; }
+    .value { font-size: 28px; font-weight: bold; margin-top: 4px; }
+    #status { font-size: 13px; color: #65676b; }
+  </style>
+</head>
+<body>
+  <h1>Server metrics</h1>
+  <div id="status">connecting...</div>
+
+  <div class="grid">
+    <div class="card"><div class="label">Active connections</div><div class="value" id="activeConnections">-</div></div>
+    <div class="card"><div class="label">JSON / ChatText connections</div><div class="value" id="split">-</div></div>
+    <div class="card"><div class="label">Messages / sec</div><div class="value" id="messagesPerSec">-</div></div>
+    <div class="card"><div class="label">Bytes in / sec</div><div class="value" id="bytesInPerSec">-</div></div>
+    <div class="card"><div class="label">Bytes out / sec</div><div class="value" id="bytesOutPerSec">-</div></div>
+    <div class="card"><div class="label">Avg ping RTT (ms)</div><div class="value" id="avgPingMs">-</div></div>
+    <div class="card"><div class="label">Total chat messages</div><div class="value" id="totalMessages">-</div></div>
+    <div class="card"><div class="label">Uptime (s)</div><div class="value" id="uptimeSec">-</div></div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <div class="label">Users online</div>
+    <div id="onlineUsers">-</div>
+  </div>
+
+  <script>
+    // Server-Sent Events: the server pushes a new snapshot every second,
+    // so the page updates live without reloading.
+    const source = new EventSource('/metrics/stream');
+    const show = (id, value) => {
+      document.getElementById(id).textContent = value === null || value === undefined ? '-' : value;
+    };
+
+    source.onopen = () => (document.getElementById('status').textContent = 'live, updates every second');
+    source.onerror = () => (document.getElementById('status').textContent = 'lost connection to server, retrying...');
+
+    source.onmessage = (event) => {
+      const m = JSON.parse(event.data);
+      show('activeConnections', m.activeConnections);
+      show('split', m.jsonConnections + ' / ' + m.textConnections);
+      show('messagesPerSec', m.messagesPerSec);
+      show('bytesInPerSec', m.bytesInPerSec);
+      show('bytesOutPerSec', m.bytesOutPerSec);
+      show('avgPingMs', m.avgPingMs);
+      show('totalMessages', m.totalMessages);
+      show('uptimeSec', m.uptimeSec);
+      show('onlineUsers', m.onlineUsers && m.onlineUsers.length ? m.onlineUsers.join(', ') : 'nobody');
+    };
+  </script>
+</body>
+</html>
