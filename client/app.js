@@ -31,7 +31,7 @@ const state = {
 
 let ws = null;
 let reconnectTimer = null;
-let heartbeatTimer = null;
+let connectStartedAt = 0;
 let lastFrameTime = 0;
 
 const $ = (id) => document.getElementById(id);
@@ -49,13 +49,13 @@ function connect() {
   const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
   const socket = new WebSocket(scheme + location.host + '/ws/' + state.protocolName);
   ws = socket;
+  connectStartedAt = Date.now();
   setStatus('connecting');
 
   socket.onopen = () => {
     if (socket !== ws) return; // an old socket we already replaced
     setStatus('online');
     lastFrameTime = Date.now();
-    startHeartbeat();
     if (state.pendingAuth) {
       sendFrame(state.pendingAuth);
       state.pendingAuth = null;
@@ -80,7 +80,6 @@ function connect() {
   socket.onclose = () => {
     if (socket !== ws) return;
     setStatus('offline');
-    stopHeartbeat();
     if (!reconnectTimer) reconnectTimer = setTimeout(connect, 1500);
   };
 }
@@ -89,7 +88,6 @@ function connect() {
 function restartConnection() {
   const old = ws;
   ws = null;
-  stopHeartbeat();
   if (old) {
     try {
       old.close();
@@ -104,32 +102,43 @@ function sendFrame(msg) {
   return true;
 }
 
-// The browser does not always notice that the network is gone, so we ping the
-// server every 3 s. If nothing came back for 8 s, we reconnect.
-function startHeartbeat() {
-  stopHeartbeat();
-  heartbeatTimer = setInterval(() => {
-    if (Date.now() - lastFrameTime > 8000) {
-      restartConnection();
-      return;
-    }
+// Watchdog, runs every 2.5 s as long as the page is open.
+// Phones (especially iPhone Safari) can leave a socket looking "open" or stuck
+// "connecting" after the app was in the background, so we never trust it:
+//  - closed socket                     -> reconnect
+//  - still connecting after 5 s        -> start over
+//  - open but nothing heard for 8 s    -> reconnect
+//  - otherwise send a ping (the server answers with pong)
+function checkConnection() {
+  if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+    restartConnection();
+  } else if (ws.readyState === WebSocket.CONNECTING) {
+    if (Date.now() - connectStartedAt > 5000) restartConnection();
+  } else if (Date.now() - lastFrameTime > 8000) {
+    restartConnection();
+  } else {
     sendFrame({ type: 'ping', t: Date.now() });
-  }, 3000);
+  }
 }
+setInterval(checkConnection, 2500);
 
-function stopHeartbeat() {
-  clearInterval(heartbeatTimer);
-  heartbeatTimer = null;
+// coming back to the page (switched apps, unlocked phone, back button)
+function onPageBack() {
+  if (document.visibilityState !== 'visible') return;
+  // timers were frozen in the background, so a quiet socket is probably dead
+  if (!ws || ws.readyState !== WebSocket.OPEN || Date.now() - lastFrameTime > 5000) {
+    restartConnection();
+  } else {
+    sendFrame({ type: 'ping', t: Date.now() });
+  }
 }
+document.addEventListener('visibilitychange', onPageBack);
+window.addEventListener('pageshow', onPageBack);
+window.addEventListener('focus', onPageBack);
 
 // network came back (e.g. airplane mode off) -> reconnect right away
 window.addEventListener('online', restartConnection);
 window.addEventListener('offline', () => setStatus('offline'));
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && (!ws || ws.readyState !== WebSocket.OPEN)) {
-    restartConnection();
-  }
-});
 
 // ---------- incoming frames ----------
 
