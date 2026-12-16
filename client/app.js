@@ -18,6 +18,7 @@ const state = {
   current: null, // open chat key
   pending: [], // my messages not confirmed by the server yet
   pendingAuth: null, // login/register waiting for the socket to open
+  pings: [], // last 20 round-trip times in ms (shown for the performance tests)
 };
 
 let ws = null;
@@ -153,6 +154,7 @@ function handleFrame(msg) {
       state.lastSeq = Math.max(state.lastSeq, msg.lastSeq);
       break;
     case 'pong':
+      addPingSample(Date.now() - msg.t);
       break;
   }
 }
@@ -298,6 +300,24 @@ function setStatus(status) {
   $('statusDot').className = 'dot ' + (status === 'online' ? 'online' : 'offline');
   const name = state.protocolName === 'json' ? 'A: JSON' : 'B: ChatText';
   $('protoLabel').textContent = 'Protocol ' + name + ' - ' + status;
+}
+
+// ping display for performance tests: round trip phone -> server -> phone
+function addPingSample(ms) {
+  state.pings.push(ms);
+  if (state.pings.length > 20) state.pings.shift();
+  renderPing();
+}
+
+function renderPing() {
+  const p = state.pings;
+  if (p.length === 0) {
+    $('pingLabel').textContent = 'Ping: measuring...';
+    return;
+  }
+  const avg = p.reduce((sum, x) => sum + x, 0) / p.length;
+  $('pingLabel').textContent =
+    'Ping avg ' + avg.toFixed(1) + ' ms (min ' + Math.min(...p) + ', max ' + Math.max(...p) + ', ' + p.length + ' samples)';
 }
 
 // rendering
@@ -466,6 +486,12 @@ $('groupForm').onsubmit = (e) => {
   const members = [...$('groupMembers').querySelectorAll('input:checked')].map((cb) => cb.value);
   sendFrame({ type: 'creategroup', name: $('groupName').value.trim(), members: members });
   $('groupDialog').classList.add('hidden');
+};
+
+// start a new set of 20 ping samples (e.g. after moving away from the hotspot)
+$('pingLabel').onclick = () => {
+  state.pings = [];
+  renderPing();
 };
 
 $('addMemberBtn').onclick = openAddMemberDialog;
