@@ -1,15 +1,6 @@
-// Chat client, runs in the phone's browser.
-//
-// Reliability idea:
-//  - every message has a seq number given by the server
-//  - we remember the highest seq we have (lastSeq)
-//  - after every (re)connect we send "sync lastSeq" and the server sends
-//    everything we missed -> no message loss
-//  - we ignore a seq we already have -> no duplicates
-//  - our own messages stay in "pending" until the server sends them back,
-//    and pending ones are resent after a reconnect (the server ignores
-//    a clientId it already saved)
-
+// chat client running in the phone browser
+// no loss: every message has a seq, after reconnecting we ask for everything after lastSeq
+// no duplicates: seqs we already have are ignored, resends use the same clientId
 const PROTOCOLS = { json: window.JsonProtocol, text: window.TextProtocol };
 
 const state = {
@@ -40,8 +31,7 @@ function protocol() {
   return PROTOCOLS[state.protocolName];
 }
 
-// ---------- connection ----------
-
+// open the websocket with the chosen protocol
 function connect() {
   clearTimeout(reconnectTimer);
   reconnectTimer = null;
@@ -84,7 +74,7 @@ function connect() {
   };
 }
 
-// throw away the current socket (it may be dead without knowing it) and open a new one
+// drop the old socket (it may be dead) and open a new one
 function restartConnection() {
   const old = ws;
   ws = null;
@@ -102,13 +92,7 @@ function sendFrame(msg) {
   return true;
 }
 
-// Watchdog, runs every 2.5 s as long as the page is open.
-// Phones (especially iPhone Safari) can leave a socket looking "open" or stuck
-// "connecting" after the app was in the background, so we never trust it:
-//  - closed socket                     -> reconnect
-//  - still connecting after 5 s        -> start over
-//  - open but nothing heard for 8 s    -> reconnect
-//  - otherwise send a ping (the server answers with pong)
+// watchdog every 2.5 s: reconnect if the socket is closed, stuck, or silent for 8 s
 function checkConnection() {
   if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
     restartConnection();
@@ -122,10 +106,9 @@ function checkConnection() {
 }
 setInterval(checkConnection, 2500);
 
-// coming back to the page (switched apps, unlocked phone, back button)
+// coming back to safari: reconnect if the socket went quiet
 function onPageBack() {
   if (document.visibilityState !== 'visible') return;
-  // timers were frozen in the background, so a quiet socket is probably dead
   if (!ws || ws.readyState !== WebSocket.OPEN || Date.now() - lastFrameTime > 5000) {
     restartConnection();
   } else {
@@ -136,12 +119,11 @@ document.addEventListener('visibilitychange', onPageBack);
 window.addEventListener('pageshow', onPageBack);
 window.addEventListener('focus', onPageBack);
 
-// network came back (e.g. airplane mode off) -> reconnect right away
+// network came back (airplane mode off)
 window.addEventListener('online', restartConnection);
 window.addEventListener('offline', () => setStatus('offline'));
 
-// ---------- incoming frames ----------
-
+// incoming frames
 function handleFrame(msg) {
   switch (msg.type) {
     case 'loginok':
@@ -160,6 +142,9 @@ function handleFrame(msg) {
       renderChatList();
       if (state.current === 'g:' + msg.id) renderMessages();
       break;
+    case 'groupleft':
+      onGroupLeft(msg.id);
+      break;
     case 'msg':
       onChatMessage(msg);
       break;
@@ -172,6 +157,7 @@ function handleFrame(msg) {
   }
 }
 
+// after login: catch up with sync and resend pending messages
 function onLoggedIn(msg) {
   if (state.me && state.me !== msg.username) resetChats();
   state.me = msg.username;
@@ -179,7 +165,6 @@ function onLoggedIn(msg) {
   localStorage.setItem('token', msg.token);
   showApp();
 
-  // get everything we missed, then resend anything still pending
   state.syncing = true;
   sendFrame({ type: 'sync', lastSeq: state.lastSeq });
   for (const p of state.pending) sendFrame(p);
@@ -195,24 +180,37 @@ function onServerError(text) {
   }
 }
 
+// we left a group, remove it here
+function onGroupLeft(id) {
+  const key = 'g:' + id;
+  delete state.groups[id];
+  delete state.chats[key];
+  delete state.unread[key];
+  state.pending = state.pending.filter((p) => !(p.type === 'gsend' && p.groupId === id));
+  if (state.current === key) {
+    state.current = null;
+    document.body.classList.remove('in-chat');
+  }
+  renderChatList();
+  renderMessages();
+}
+
 function chatKeyOf(m) {
   if (m.groupId) return 'g:' + m.groupId;
   return 'u:' + (m.from === state.me ? m.to : m.from);
 }
 
+// a message arrived (live or from sync)
 function onChatMessage(m) {
-  // the server confirmed one of my messages
   if (m.from === state.me) {
     state.pending = state.pending.filter((p) => p.clientId !== m.clientId);
   }
 
   if (state.seen.has(m.seq)) {
-    // duplicate, ignore it
     if (chatKeyOf(m) === state.current) renderMessages();
     return;
   }
   state.seen.add(m.seq);
-  // while a sync is running, lastSeq is set when it finishes ("synced")
   if (!state.syncing && m.seq > state.lastSeq) state.lastSeq = m.seq;
 
   const key = chatKeyOf(m);
@@ -228,8 +226,6 @@ function onChatMessage(m) {
   if (key === state.current) renderMessages();
 }
 
-// ---------- user actions ----------
-
 function sendAuth(type) {
   const frame = { type: type, username: $('username').value.trim(), password: $('password').value };
   $('loginError').textContent = '';
@@ -239,11 +235,11 @@ function sendAuth(type) {
   }
 }
 
+// my message stays pending until the server sends it back
 function sendChatMessage() {
   const text = $('messageInput').value;
   if (!state.current || text.trim() === '') return;
 
-  // clientId is unique per message, the server uses it to drop resends
   const clientId = state.me + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
   const [kind, id] = splitKey(state.current);
   const frame = kind === 'g'
@@ -251,7 +247,7 @@ function sendChatMessage() {
     : { type: 'send', clientId: clientId, to: id, text: text };
 
   state.pending.push(frame);
-  sendFrame(frame); // if we are offline it stays pending and is sent after reconnect
+  sendFrame(frame); // stays pending if offline
   $('messageInput').value = '';
   renderMessages();
 }
@@ -277,8 +273,6 @@ function resetChats() {
   state.pending = [];
   state.current = null;
 }
-
-// ---------- rendering ----------
 
 function splitKey(key) {
   const i = key.indexOf(':');
@@ -306,6 +300,7 @@ function setStatus(status) {
   $('protoLabel').textContent = 'Protocol ' + name + ' - ' + status;
 }
 
+// rendering
 function renderChatList() {
   const list = $('chatList');
   list.innerHTML = '';
@@ -350,13 +345,19 @@ function openChat(key) {
   renderMessages();
 }
 
+// textContent shows the text exactly as typed
 function renderMessages() {
   const box = $('messages');
   box.innerHTML = '';
   $('chatTitle').textContent = state.current ? chatTitle(state.current) : 'Pick a chat';
+
+  const isGroup = !!state.current && state.current.startsWith('g:');
+  const group = isGroup ? state.groups[splitKey(state.current)[1]] : null;
+  $('chatSubtitle').textContent = group ? group.members.join(', ') : '';
+  $('addMemberBtn').classList.toggle('hidden', !group);
+  $('leaveGroupBtn').classList.toggle('hidden', !group);
   if (!state.current) return;
 
-  const isGroup = state.current.startsWith('g:');
   const confirmed = state.chats[state.current] || [];
   const waiting = state.pending
     .filter((p) => (p.type === 'gsend' ? 'g:' + p.groupId : 'u:' + p.to) === state.current)
@@ -372,7 +373,6 @@ function renderMessages() {
       from.textContent = m.from;
       div.appendChild(from);
     }
-    // textContent shows the text exactly as typed (no HTML is interpreted)
     div.appendChild(document.createTextNode(m.text));
 
     const meta = document.createElement('div');
@@ -402,6 +402,25 @@ function openGroupDialog() {
   $('groupDialog').classList.remove('hidden');
 }
 
+// only users who are not in the group yet
+function openAddMemberDialog() {
+  const group = state.groups[splitKey(state.current)[1]];
+  const choices = state.allUsers.filter((u) => !group.members.includes(u));
+  if (choices.length === 0) {
+    toast('Everyone is already in this group');
+    return;
+  }
+  const select = $('addMemberSelect');
+  select.innerHTML = '';
+  for (const u of choices) {
+    const option = document.createElement('option');
+    option.value = u;
+    option.textContent = u;
+    select.appendChild(option);
+  }
+  $('addMemberDialog').classList.remove('hidden');
+}
+
 let toastTimer = null;
 function toast(text) {
   $('toast').textContent = text;
@@ -410,8 +429,7 @@ function toast(text) {
   toastTimer = setTimeout(() => $('toast').classList.add('hidden'), 3000);
 }
 
-// ---------- wire up the page ----------
-
+// buttons and forms
 $('protocolSelect').value = state.protocolName;
 $('protocolSelect').onchange = (e) => {
   state.protocolName = e.target.value;
@@ -448,6 +466,20 @@ $('groupForm').onsubmit = (e) => {
   const members = [...$('groupMembers').querySelectorAll('input:checked')].map((cb) => cb.value);
   sendFrame({ type: 'creategroup', name: $('groupName').value.trim(), members: members });
   $('groupDialog').classList.add('hidden');
+};
+
+$('addMemberBtn').onclick = openAddMemberDialog;
+$('cancelAddMemberBtn').onclick = () => $('addMemberDialog').classList.add('hidden');
+$('addMemberForm').onsubmit = (e) => {
+  e.preventDefault();
+  const groupId = Number(splitKey(state.current)[1]);
+  sendFrame({ type: 'addmember', groupId: groupId, username: $('addMemberSelect').value });
+  $('addMemberDialog').classList.add('hidden');
+};
+
+$('leaveGroupBtn').onclick = () => {
+  if (!confirm('Leave this group? You will stop getting its messages.')) return;
+  sendFrame({ type: 'leavegroup', groupId: Number(splitKey(state.current)[1]) });
 };
 
 connect();

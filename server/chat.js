@@ -1,10 +1,4 @@
-// Chat logic: keeps track of connected clients, handles every message type
-// and routes messages to the right users.
-//
-// The same logic works for both protocols: each connection remembers which
-// protocol it uses, and we encode outgoing messages with that protocol.
-// So a JSON client and a ChatText client can chat with each other.
-
+// chat logic: connections, routing, sync, heartbeat
 const WebSocket = require('ws');
 const db = require('./db');
 const auth = require('./auth');
@@ -15,8 +9,7 @@ const MAX_TEXT = 4000;
 
 const connections = new Set(); // { ws, protocol, username, token, alive, rtt, pingSentAt }
 
-// ---------- connection lifecycle ----------
-
+// called for every new websocket
 function handleConnection(ws, protocol, ip) {
   const conn = { ws, protocol, ip, username: null, token: null, alive: true, rtt: null, pingSentAt: 0 };
   connections.add(conn);
@@ -46,7 +39,7 @@ function handleConnection(ws, protocol, ip) {
     conn.rtt = Date.now() - conn.pingSentAt;
   });
 
-  // a closed or broken socket only removes this one client, others keep going
+  // only this client is removed, the others keep working
   ws.on('close', () => removeConnection(conn));
   ws.on('error', (err) => console.log(`[!] socket error from ${ip}: ${err.message}`));
 }
@@ -57,8 +50,7 @@ function removeConnection(conn) {
   if (conn.username) broadcastUsers();
 }
 
-// Heartbeat: phones that go into airplane mode never send a "close",
-// so we ping everyone and drop whoever did not answer the last ping.
+// heartbeat: drop clients that didn't answer the last ping (e.g. airplane mode)
 setInterval(() => {
   for (const conn of connections) {
     if (!conn.alive) {
@@ -71,13 +63,11 @@ setInterval(() => {
     try {
       conn.ws.ping();
     } catch (err) {
-      // socket already dead, it will be dropped on the next round
     }
   }
 }, HEARTBEAT_MS);
 
-// ---------- sending ----------
-
+// encode with the client's own protocol and send
 function sendTo(conn, msg) {
   if (conn.ws.readyState !== WebSocket.OPEN) return;
   const raw = conn.protocol.encode(msg);
@@ -92,7 +82,7 @@ function sendToUsers(usernames, msg) {
   }
 }
 
-// database row -> "msg" frame
+// database row -> msg frame
 function toWire(row) {
   return {
     type: 'msg',
@@ -117,8 +107,7 @@ function broadcastUsers() {
   for (const conn of connections) if (conn.username) sendTo(conn, msg);
 }
 
-// ---------- message handling ----------
-
+// handle one incoming frame
 function handleMessage(conn, msg) {
   switch (msg.type) {
     case 'register':
@@ -134,7 +123,7 @@ function handleMessage(conn, msg) {
       return sendTo(conn, { type: 'pong', t: msg.t });
   }
 
-  // everything below needs a logged-in user
+  // the rest needs a logged in user
   if (!conn.username) throw new Error('Please log in first');
 
   switch (msg.type) {
@@ -150,6 +139,10 @@ function handleMessage(conn, msg) {
       return handleGroupMessage(conn, msg);
     case 'creategroup':
       return handleCreateGroup(conn, msg);
+    case 'addmember':
+      return handleAddMember(conn, msg);
+    case 'leavegroup':
+      return handleLeaveGroup(conn, msg);
     case 'sync':
       return handleSync(conn, msg);
     default:
@@ -157,6 +150,7 @@ function handleMessage(conn, msg) {
   }
 }
 
+// after login: send the user's groups and update the online list
 function loggedIn(conn, username, token) {
   conn.username = username;
   conn.token = token;
@@ -173,6 +167,7 @@ function checkText(msg) {
   if (typeof msg.clientId !== 'string' || msg.clientId.length === 0) throw new Error('Missing clientId');
 }
 
+// save first, then send to sender + receiver only
 function handlePrivateMessage(conn, msg) {
   checkText(msg);
   if (!db.getUser(String(msg.to))) throw new Error('No such user: ' + msg.to);
@@ -181,15 +176,14 @@ function handlePrivateMessage(conn, msg) {
   const frame = toWire(saved.row);
 
   if (saved.duplicate) {
-    // resend after a reconnect: it was already delivered, just confirm to the sender
     sendTo(conn, frame);
     return;
   }
   metrics.countMessage();
-  // only the sender and the receiver get it (all their open devices)
   sendToUsers([conn.username, msg.to], frame);
 }
 
+// one copy saved per group message, sent to every member
 function handleGroupMessage(conn, msg) {
   checkText(msg);
   const members = db.getGroupMembers(Number(msg.groupId));
@@ -206,6 +200,7 @@ function handleGroupMessage(conn, msg) {
   sendToUsers(members, frame);
 }
 
+// new group, the creator is always a member
 function handleCreateGroup(conn, msg) {
   const name = String(msg.name || '').trim();
   if (!name) throw new Error('Group needs a name');
@@ -220,7 +215,34 @@ function handleCreateGroup(conn, msg) {
   sendToUsers(group.members, Object.assign({ type: 'group' }, group));
 }
 
-// Client says "the last message I have is lastSeq", we send everything after it.
+// any member can add a user, new members also see older messages
+function handleAddMember(conn, msg) {
+  const groupId = Number(msg.groupId);
+  const group = db.getGroup(groupId);
+  if (!group || !group.members.includes(conn.username)) throw new Error('You are not in this group');
+
+  const username = String(msg.username || '');
+  if (!db.getUser(username)) throw new Error('No such user: ' + username);
+  if (group.members.includes(username)) throw new Error(username + ' is already in the group');
+
+  db.addGroupMember(groupId, username);
+  const updated = db.getGroup(groupId);
+  sendToUsers(updated.members, Object.assign({ type: 'group' }, updated));
+}
+
+// leaver stops getting the group's messages (live and in sync)
+function handleLeaveGroup(conn, msg) {
+  const groupId = Number(msg.groupId);
+  const group = db.getGroup(groupId);
+  if (!group || !group.members.includes(conn.username)) throw new Error('You are not in this group');
+
+  db.removeGroupMember(groupId, conn.username);
+  const updated = db.getGroup(groupId);
+  sendToUsers(updated.members, Object.assign({ type: 'group' }, updated));
+  sendToUsers([conn.username], { type: 'groupleft', id: groupId });
+}
+
+// send everything after lastSeq that this user can see
 function handleSync(conn, msg) {
   const rows = db.messagesSince(conn.username, Number(msg.lastSeq) || 0);
   for (const row of rows) sendTo(conn, toWire(row));
@@ -228,8 +250,7 @@ function handleSync(conn, msg) {
   sendTo(conn, { type: 'synced', lastSeq: last });
 }
 
-// ---------- stats for the metrics page ----------
-
+// numbers for the metrics page
 metrics.setConnectionStatsSource(() => {
   let json = 0;
   let text = 0;

@@ -48,7 +48,13 @@
     <main id="chatView">
       <header>
         <button id="backBtn" class="secondary small-btn">&larr;</button>
-        <strong id="chatTitle">Pick a chat</strong>
+        <div class="title-box">
+          <strong id="chatTitle">Pick a chat</strong>
+          <div id="chatSubtitle" class="small"></div>
+        </div>
+        <!-- only shown when a group chat is open -->
+        <button id="addMemberBtn" class="secondary small-btn hidden">+ Add</button>
+        <button id="leaveGroupBtn" class="secondary small-btn hidden">Leave</button>
       </header>
       <div id="messages"></div>
       <form id="sendForm">
@@ -67,6 +73,18 @@
       <div class="row">
         <button type="submit">Create</button>
         <button type="button" id="cancelGroupBtn" class="secondary">Cancel</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Add member dialog -->
+  <div id="addMemberDialog" class="overlay hidden">
+    <form id="addMemberForm" class="card">
+      <h2>Add to group</h2>
+      <select id="addMemberSelect"></select>
+      <div class="row">
+        <button type="submit">Add</button>
+        <button type="button" id="cancelAddMemberBtn" class="secondary">Cancel</button>
       </div>
     </form>
   </div>

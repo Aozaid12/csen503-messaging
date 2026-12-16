@@ -1,22 +1,9 @@
-// Protocol B: ChatText, our own text protocol over WebSocket
-//
-// One frame = one line:   COMMAND field1 field2 field3 ...
-//   - fields are separated by a single space
-//   - fields are POSITIONAL: their order is fixed per command (see FIELDS below),
-//     so field names are never sent (smaller than JSON)
-//   - a list field is its items joined with commas
-//
-// Escaping (so the separators can appear inside the text):
-//   %  -> %25    space -> %20    ,  -> %2C    newline -> %0A    CR -> %0D
-// Everything else (Arabic, | { } " \ ...) is sent as it is.
-//
-// Example:  SEND ali-17-x1 omar hello%20world
-//
-// Field prefixes in the table:  #name = number,  [name = list of strings,  name = string
-
+// Protocol B (ChatText): one line per frame -> COMMAND field1 field2 ...
+// fields are positional and separated by spaces, lists use commas
+// escaping: % -> %25, space -> %20, comma -> %2C, newline -> %0A, CR -> %0D
+// in FIELDS: #name = number, [name = list, name = string
 (function (exports) {
   const FIELDS = {
-    // client -> server
     register: ['username', 'password'],
     login: ['username', 'password'],
     resume: ['token'],
@@ -24,18 +11,21 @@
     send: ['clientId', 'to', 'text'],
     gsend: ['clientId', '#groupId', 'text'],
     creategroup: ['name', '[members'],
+    addmember: ['#groupId', 'username'],
+    leavegroup: ['#groupId'],
     sync: ['#lastSeq'],
     ping: ['#t'],
-    // server -> client
     loginok: ['username', 'token'],
     error: ['text'],
     msg: ['#seq', 'clientId', 'from', 'to', '#groupId', 'text', '#ts'],
     users: ['[all', '[online'],
     group: ['#id', 'name', '[members'],
+    groupleft: ['#id'],
     synced: ['#lastSeq'],
     pong: ['#t'],
   };
 
+  // escape the separators so they can appear inside text
   function escapeField(value) {
     return String(value)
       .replace(/%/g, '%25') // must be first
@@ -51,7 +41,7 @@
     });
   }
 
-  // split "#seq" into kind "#" and name "seq"
+  // "#seq" -> kind "#", name "seq"
   function parseFieldSpec(spec) {
     if (spec[0] === '#' || spec[0] === '[') {
       return { kind: spec[0], name: spec.slice(1) };
@@ -78,6 +68,7 @@
     return parts.join(' ');
   }
 
+  // wrong command or wrong number of fields -> error
   function decode(raw) {
     const parts = raw.split(' ');
     const type = parts[0].toLowerCase();
