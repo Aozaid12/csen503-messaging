@@ -1,11 +1,4 @@
-// Entry point. Run with:  npm start
-//
-// One port (3000) does everything:
-//   http://<laptop-ip>:3000/          -> chat web app (client folder)
-//   http://<laptop-ip>:3000/metrics   -> live server metrics page
-//   ws://<laptop-ip>:3000/ws/json     -> chat over Protocol A (JSON)
-//   ws://<laptop-ip>:3000/ws/text     -> chat over Protocol B (ChatText)
-
+// main file: serves the web app and handles websocket connections on port 3000
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -30,8 +23,7 @@ const CONTENT_TYPES = {
   '.ico': 'image/x-icon',
 };
 
-// ---------- HTTP: static files + metrics ----------
-
+// send a file from the client or protocols folder
 function serveFile(res, baseDir, relPath) {
   const filePath = path.normalize(path.join(baseDir, relPath));
   if (!filePath.startsWith(baseDir)) {
@@ -51,6 +43,7 @@ function serveFile(res, baseDir, relPath) {
   });
 }
 
+// http routes
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const p = decodeURIComponent(url.pathname);
@@ -66,8 +59,7 @@ const server = http.createServer((req, res) => {
   return serveFile(res, CLIENT_DIR, p);
 });
 
-// ---------- WebSocket: pick the protocol from the URL path ----------
-
+// /ws/json uses protocol A, /ws/text uses protocol B
 const wss = new WebSocketServer({ noServer: true });
 
 server.on('upgrade', (req, socket, head) => {
@@ -85,8 +77,7 @@ server.on('upgrade', (req, socket, head) => {
   });
 });
 
-// ---------- start ----------
-
+// find the laptop's wifi ip so phones know where to connect
 function lanAddresses() {
   const list = [];
   const nets = os.networkInterfaces();
@@ -95,12 +86,13 @@ function lanAddresses() {
       if (net.family === 'IPv4' && !net.internal) list.push(net.address);
     }
   }
-  // put the usual Wi-Fi / hotspot ranges first (virtual adapters go last)
+  // put normal wifi/hotspot ips first
   const rank = (ip) =>
     ip.startsWith('192.168.') ? 0 : ip.startsWith('172.20.10.') ? 1 : ip.startsWith('10.') ? 2 : 3;
   return list.sort((a, b) => rank(a) - rank(b));
 }
 
+// listen on all network interfaces
 server.listen(PORT, '0.0.0.0', () => {
   const ips = lanAddresses();
   console.log(`Server running on port ${PORT}`);

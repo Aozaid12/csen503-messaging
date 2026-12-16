@@ -1,7 +1,4 @@
-// Live server metrics.
-// Counters are updated by chat.js. Once per second we turn them into rates
-// and push a snapshot to every open metrics page (Server-Sent Events).
-
+// live metrics, pushed to the metrics page every second (server-sent events)
 const startTime = Date.now();
 
 const totals = { messages: 0, framesIn: 0, framesOut: 0, bytesIn: 0, bytesOut: 0 };
@@ -29,6 +26,7 @@ function setConnectionStatsSource(fn) {
   getConnectionStats = fn;
 }
 
+// turn the counters into per-second numbers
 function tick() {
   latest = Object.assign(
     {
@@ -52,7 +50,7 @@ function tick() {
 
 setInterval(tick, 1000);
 
-// GET /metrics/stream  (used by client/metrics.html)
+// GET /metrics/stream
 function handleStream(req, res) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',

@@ -1,30 +1,12 @@
-// Performance test tool
-//
-// Opens test clients on THIS laptop and connects them to the server over Wi-Fi.
-// Each client sends messages to the next client. Because sender and receiver run
-// in the same program, one clock measures the time from send to arrival.
-//
-// 1. On the server laptop:   npm run bench-server   (uses a separate test database)
-// 2. On this laptop, from the project folder, for example:
-//      node tools/bench.js --host 192.168.1.5 --protocol json --clients 2 --label near
-//      node tools/bench.js --host 192.168.1.5 --protocol text --clients 2
-//      node tools/bench.js --host 192.168.1.5 --protocol json --clients 25
-//
-// Options:
-//   --host      server IP (default localhost)       --port      default 3000
-//   --protocol  json or text (default json)         --clients   number of clients (default 2)
-//   --messages  rounds, each client sends 1 per round (default 20)
-//   --size      characters per message (default 50) --label     any note, e.g. near / far
-//
-// Every run is added as one line to tools/results.csv.
-
+// performance test: runs test clients and times each message from send to arrival
+// example: node tools/bench.js --host 192.168.1.5 --protocol json --clients 2 --label near
+// options: --host --port --protocol json|text --clients --messages --size --label
+// results are added to tools/results.csv
 const fs = require('fs');
 const path = require('path');
 const WebSocket = require('ws');
 const jsonProtocol = require('../protocols/jsonProtocol');
 const textProtocol = require('../protocols/textProtocol');
-
-// ---------- read options ----------
 
 const options = { host: 'localhost', port: 3000, protocol: 'json', clients: 2, messages: 20, size: 50, label: '' };
 const args = process.argv.slice(2);
@@ -41,13 +23,12 @@ const protocol = options.protocol === 'text' ? textProtocol : jsonProtocol;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// ---------- test clients ----------
-
 const sentAt = new Map(); // clientId -> time it was sent
 const latencies = [];
 const sendFrameBytes = [];
 const msgFrameBytes = [];
 
+// log in a test user (register first time, login after)
 function startClient(index) {
   return new Promise((resolve, reject) => {
     const username = 'bench_' + index;
@@ -65,13 +46,11 @@ function startClient(index) {
 
       if (msg.type === 'loginok') resolve(client);
 
-      // user already exists from an earlier run -> log in instead
       if (msg.type === 'error' && !triedLogin && msg.text.includes('taken')) {
         triedLogin = true;
         ws.send(protocol.encode({ type: 'login', username: username, password: 'bench1234' }));
       }
 
-      // a message from another client arrived: measure it
       if (msg.type === 'msg' && msg.from !== username && sentAt.has(msg.clientId)) {
         latencies.push(Date.now() - sentAt.get(msg.clientId));
         msgFrameBytes.push(Buffer.byteLength(raw));
@@ -84,8 +63,7 @@ function startClient(index) {
   });
 }
 
-// ---------- run ----------
-
+// every round each client sends one message to the next client
 async function main() {
   console.log(`Connecting ${options.clients} clients to ${options.host}:${options.port} using ${protocol.name}...`);
   const clients = [];
@@ -105,7 +83,6 @@ async function main() {
       }
     });
 
-    // every client sends one message to the next client, all at the same time
     clients.forEach((c, i) => {
       const to = clients[(i + 1) % clients.length].username;
       const clientId = `${c.username}-r${round}-${Date.now()}`;
@@ -119,8 +96,6 @@ async function main() {
     if (arrived < clients.length) lost += clients.length - arrived;
     await sleep(50);
   }
-
-  // ---------- results ----------
 
   const sorted = latencies.slice().sort((a, b) => a - b);
   const avg = (list) => (list.length ? list.reduce((s, x) => s + x, 0) / list.length : 0);
